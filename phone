@@ -1,2 +1,1 @@
-#!/bin/sh
-f "* Muted *\nOn Conf Call"
+/home/sticks/bin/scrcpy_scripts/scrcpy-menu
