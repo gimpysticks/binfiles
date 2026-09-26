@@ -45,7 +45,7 @@ name='Inkscape'
 
 [custom16]
 binding='<Primary><Super>s'
-command='/usr/games/steam'
+command='flatpak run com.valvesoftware.Steam'
 name='Steam'
 
 [custom17]
@@ -87,11 +87,6 @@ name='AI Urls'
 binding='<Super>F10'
 command='xdg-open https://music.youtube.com/'
 name='Youtube Music'
-
-[custom24]
-binding='<Primary><Super>s'
-command='/usr/games/steam'
-name='Steam'
 
 [custom25]
 binding='<Primary><Alt>Right'
@@ -175,7 +170,7 @@ name='Facebook'
 
 [custom4]
 binding='<Primary><Super>r'
-command='/home/sticks/bin/readhuman.sh'
+command='/home/sticks/bin/readgTTS.sh'
 name='Read Human'
 
 [custom40]
