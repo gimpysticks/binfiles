@@ -99,13 +99,26 @@ def detect_github_username() -> Optional[str]:
 
     try:
         res = subprocess.run(
-            ["git", "config", "--global", "user.name"],
+            ["git", "config", "--global", "github.user"],
             stdout=subprocess.PIPE,
             stderr=subprocess.PIPE,
             text=True,
         )
         if res.returncode == 0 and res.stdout.strip():
             return res.stdout.strip()
+    except Exception:
+        pass
+
+    try:
+        res = subprocess.run(
+            ["git", "config", "--global", "user.name"],
+            stdout=subprocess.PIPE,
+            stderr=subprocess.PIPE,
+            text=True,
+        )
+        val = res.stdout.strip()
+        if res.returncode == 0 and val and " " not in val:
+            return val
     except Exception:
         pass
 
@@ -751,7 +764,7 @@ def main():
             skipped_repos.append((r, f"Third-party repository (owner != {detected_user})"))
             continue
 
-        if args.changed_only and not r["uncommitted_files"] and r["ahead"] == 0:
+        if args.changed_only and not r["uncommitted_files"] and r["ahead"] == 0 and r["behind"] == 0:
             skipped_repos.append((r, "Repository is clean / up to date"))
             continue
 

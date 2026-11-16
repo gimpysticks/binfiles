@@ -1,0 +1,97 @@
+#!/usr/bin/env bash
+# refresh-vram - Monitor, free background memory, and prepare GPU for War Thunder
+set -euo pipefail
+
+# 1. Locate AMDGPU sysfs path
+VRAM_USED_NODE=$(ls /sys/class/drm/card*/device/mem_info_vram_used 2>/dev/null | head -n 1 || true)
+if [[ -z "$VRAM_USED_NODE" ]]; then
+    echo "Error: Could not locate AMD VRAM sysfs node." >&2
+    exit 1
+fi
+DEV_DIR=$(dirname "$VRAM_USED_NODE")
+
+get_vram_stats() {
+    local used total free pct
+    used=$(< "${DEV_DIR}/mem_info_vram_used")
+    total=$(< "${DEV_DIR}/mem_info_vram_total")
+    free=$((total - used))
+    pct=$(( (used * 100) / total ))
+    echo "Used: $((used / 1048576)) MB | Free: $((free / 1048576)) MB | Total: $((total / 1048576)) MB (${pct}% used)"
+}
+
+# 2. Parse arguments
+CLOSE_APPS=false
+FIX_CONFIG=false
+
+for arg in "$@"; do
+    case "$arg" in
+        --close-apps|-c)
+            CLOSE_APPS=true
+            ;;
+        --fix-config|-f)
+            FIX_CONFIG=true
+            ;;
+        --help|-h)
+            echo "Usage: refresh-vram [options]"
+            echo "Options:"
+            echo "  -c, --close-apps   Close memory-heavy background apps (browsers, Discord, Spotify)"
+            echo "  -f, --fix-config   Set War Thunder textures to 'low' in config.blk"
+            echo "  -h, --help         Show this help message"
+            exit 0
+            ;;
+    esac
+done
+
+echo "=========================================="
+echo "          GPU VRAM Refresher"
+echo "=========================================="
+echo "Initial VRAM Status: $(get_vram_stats)"
+echo ""
+
+# 3. Identify & optionally close heavy VRAM consumers
+VRAM_HOGS=("brave" "chrome" "firefox" "discord" "spotify" "slack")
+FOUND_HOGS=()
+
+for app in "${VRAM_HOGS[@]}"; do
+    if pgrep -x "$app" >/dev/null 2>&1; then
+        FOUND_HOGS+=("$app")
+        if [[ "$CLOSE_APPS" == true ]]; then
+            echo "Closing $app..."
+            killall "$app" 2>/dev/null || true
+        fi
+    fi
+done
+
+if [[ ${#FOUND_HOGS[@]} -gt 0 && "$CLOSE_APPS" == false ]]; then
+    echo "Notice: Background apps running: ${FOUND_HOGS[*]}"
+    echo "Tip: Run 'refresh-vram --close-apps' to terminate them before gaming and free up 400MB-1GB VRAM."
+fi
+
+# 4. Flush OS filesystem caches (frees system RAM for GTT swap)
+echo ""
+echo "Flushing system filesystem caches..."
+sync
+if command -v sudo >/dev/null 2>&1; then
+    echo 3 | sudo tee /proc/sys/vm/drop_caches >/dev/null 2>&1 || true
+fi
+
+# 5. Check / Fix War Thunder Texture Quality setting
+WT_CONFIG="/home/sticks/.steam/steam/steamapps/common/War Thunder/config.blk"
+if [[ -f "$WT_CONFIG" ]]; then
+    CURRENT_TEX=$(grep -E '^\s*texquality:t=' "$WT_CONFIG" | tr -d ' "' | cut -d= -f2 || true)
+    if [[ "$CURRENT_TEX" != "low" && -n "$CURRENT_TEX" ]]; then
+        echo ""
+        echo "⚠️  War Thunder texture quality is currently set to: '$CURRENT_TEX'"
+        echo "   On a 2 GB VRAM card (RX 550/560), '$CURRENT_TEX' textures easily exceed 2048 MB during matches."
+        if [[ "$FIX_CONFIG" == true ]]; then
+            sed -i 's/texquality:t="[^"]*"/texquality:t="low"/' "$WT_CONFIG"
+            echo "   -> Updated config.blk: texquality is now set to 'low'!"
+        else
+            echo "   Run 'refresh-vram --fix-config' or set Textures to 'Low' in game settings to avoid VRAM crashes."
+        fi
+    fi
+fi
+
+echo ""
+echo "Current VRAM Status: $(get_vram_stats)"
+echo "=========================================="
