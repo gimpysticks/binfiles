@@ -3,17 +3,17 @@
 MJ_SRC="/home/sticks/Pictures/Midjourney"
 VID_SRC="/home/sticks/Videos"
 GPT_SRC="/home/sticks/Pictures/ChatGPT"
-MJ_DST="/media/sticks/MidJourney1/Midjourney"
-ZIP_DST="/media/sticks/MidJourney1/Midjourney/Zipfiles"
-VID_DST="/media/sticks/MidJourney1/Videos"
-GPT_DST="/media/sticks/MidJourney1/ChatGPT"
+MJ_DST="/media/sticks/MidJourney2/Midjourney"
+ZIP_DST="/media/sticks/MidJourney2/Midjourney/Zipfiles"
+VID_DST="/media/sticks/MidJourney2/Videos"
+GPT_DST="/media/sticks/MidJourney2/ChatGPT"
 
 VARIETY_PROFILE="/home/sticks/.config/variety/"
 VARIETY_WAS_RUNNING=0
 
 # Verify backup destination is mounted
-if ! mountpoint -q "/media/sticks/MidJourney1"; then
-  echo "ERROR: /media/sticks/MidJourney1 is not mounted. Aborting." >&2
+if ! mountpoint -q "/media/sticks/MidJourney2"; then
+  echo "ERROR: /media/sticks/MidJourney2 is not mounted. Aborting." >&2
   exit 1
 fi
 
