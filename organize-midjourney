@@ -14,7 +14,7 @@ import filecmp
 import shutil
 from collections import defaultdict
 
-DEFAULT_TARGET_DIR = "/media/sticks/MidJourney1/Midjourney"
+DEFAULT_TARGET_DIR = "/media/sticks/MidJourney2/Midjourney"
 
 MONTH_NAMES = {
     1: "01 - January",
