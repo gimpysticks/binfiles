@@ -75,21 +75,50 @@ if command -v sudo >/dev/null 2>&1; then
     echo 3 | sudo tee /proc/sys/vm/drop_caches >/dev/null 2>&1 || true
 fi
 
-# 5. Check / Fix War Thunder Texture Quality setting
+# 5. Check / Fix War Thunder 2 GB VRAM & COSMIC Wayland settings
 WT_CONFIG="/home/sticks/.steam/steam/steamapps/common/War Thunder/config.blk"
 if [[ -f "$WT_CONFIG" ]]; then
     CURRENT_TEX=$(grep -E '^\s*texquality:t=' "$WT_CONFIG" | tr -d ' "' | cut -d= -f2 || true)
+    CURRENT_MODE=$(grep -E '^\s*mode:t=' "$WT_CONFIG" | tr -d ' "' | cut -d= -f2 || true)
+    CURRENT_SSAO=$(grep -E '^\s*ssaoQuality:i=' "$WT_CONFIG" | tr -d ' ' | cut -d= -f2 || true)
+    CURRENT_REFL=$(grep -E '^\s*selfReflection:b=' "$WT_CONFIG" | tr -d ' ' | cut -d= -f2 || true)
+    NEEDS_FIX=false
+
     if [[ "$CURRENT_TEX" != "low" && -n "$CURRENT_TEX" ]]; then
+        NEEDS_FIX=true
         echo ""
         echo "⚠️  War Thunder texture quality is currently set to: '$CURRENT_TEX'"
-        echo "   On a 2 GB VRAM card (RX 550/560), '$CURRENT_TEX' textures easily exceed 2048 MB during matches."
+        echo "   On a 2 GB VRAM card (RX 550/560), '$CURRENT_TEX' textures exceed 2048 MB and cause severe PCIe thrashing."
+    fi
+    if [[ "$CURRENT_MODE" == "fullscreen" ]]; then
+        NEEDS_FIX=true
+        echo "⚠️  War Thunder display mode is 'fullscreen' (causes COSMIC Wayland direct scanout stutter; should be 'fullscreenwindowed')."
+    fi
+    if [[ "$CURRENT_SSAO" != "0" && -n "$CURRENT_SSAO" ]] || [[ "$CURRENT_REFL" == "yes" ]]; then
+        NEEDS_FIX=true
+        echo "⚠️  Heavy render options enabled (ssaoQuality=$CURRENT_SSAO, selfReflection=$CURRENT_REFL)."
+    fi
+
+    if [[ "$NEEDS_FIX" == true ]]; then
         if [[ "$FIX_CONFIG" == true ]]; then
             sed -i 's/texquality:t="[^"]*"/texquality:t="low"/' "$WT_CONFIG"
-            echo "   -> Updated config.blk: texquality is now set to 'low'!"
+            sed -i 's/graphicsQuality:t="[^"]*"/graphicsQuality:t="low"/' "$WT_CONFIG"
+            sed -i 's/mode:t="fullscreen"/mode:t="fullscreenwindowed"/' "$WT_CONFIG"
+            sed -i 's/ssaoQuality:i=[0-9]*/ssaoQuality:i=0/' "$WT_CONFIG"
+            sed -i 's/selfReflection:b=yes/selfReflection:b=no/' "$WT_CONFIG"
+            echo "   -> Updated config.blk for 2 GB VRAM + COSMIC Wayland!"
         else
-            echo "   Run 'refresh-vram --fix-config' or set Textures to 'Low' in game settings to avoid VRAM crashes."
+            echo "   Run 'refresh-vram --fix-config' to automatically fix config.blk."
         fi
     fi
+fi
+
+# 6. Warn if Steam Background Game Recording is enabled
+STEAM_CFG="/home/sticks/.steam/steam/userdata/140233669/config/localconfig.vdf"
+if [[ -f "$STEAM_CFG" ]] && grep -q '"BackgroundRecordMode"[[:space:]]*"2"' "$STEAM_CFG"; then
+    echo ""
+    echo "⚠️  Steam Background Game Recording is enabled (BackgroundRecordMode = 2)."
+    echo "   Disable it in Steam -> Settings -> Game Recording -> Off to save GPU/VRAM."
 fi
 
 echo ""
