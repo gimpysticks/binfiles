@@ -1,0 +1,158 @@
+#!/usr/bin/env bash
+# =============================================================================
+# yt-mpv - Download YouTube media to a temporary cache and play with mpv
+# =============================================================================
+# Purpose: Pre-download YouTube media to a temporary folder in /tmp before playing
+#          with mpv. This eliminates buffering and throttling when playing back
+#          at accelerated speeds (e.g. 2x, 3x). All cached files in /tmp are
+#          automatically wiped when the computer is rebooted.
+# =============================================================================
+
+set -eo pipefail
+
+# Resolve binaries
+YTDL_BIN="$(command -v yt-dlp || echo "$HOME/.local/bin/yt-dlp")"
+MPV_BIN="$(command -v mpv || echo "/usr/bin/mpv")"
+
+if [[ ! -x "$YTDL_BIN" ]]; then
+    echo "Error: yt-dlp binary not found or not executable ($YTDL_BIN)." >&2
+    exit 1
+fi
+
+if [[ ! -x "$MPV_BIN" ]]; then
+    echo "Error: mpv binary not found or not executable ($MPV_BIN)." >&2
+    exit 1
+fi
+
+CACHE_DIR="${TMPDIR:-/tmp}/yt-mpv"
+mkdir -p "$CACHE_DIR"
+
+show_help() {
+    cat << 'EOF'
+Usage: yt-mpv [OPTIONS] <URL|VIDEO_ID> [MPV_OPTIONS...]
+
+Pre-downloads YouTube media into a temporary cache in /tmp and launches mpv once
+download is complete. This avoids streaming rate-limiting when playing at high speed.
+Temporary files in /tmp are automatically deleted upon reboot.
+
+Options:
+  -a, --audio, --audio-only   Download and play audio only (faster download)
+  --clear-cache               Remove all cached files in /tmp/yt-mpv and exit
+  -h, --help                  Show this help message
+
+Arguments:
+  <URL|VIDEO_ID>              YouTube URL or 11-character video ID.
+                              If omitted, checks Wayland clipboard (wl-paste).
+  [MPV_OPTIONS...]            Any additional arguments are forwarded to mpv
+                              (e.g., --speed=2.5, --no-video, --fs).
+
+Examples:
+  yt-mpv https://www.youtube.com/watch?v=dQw4w9WgXcQ
+  yt-mpv https://youtu.be/dQw4w9WgXcQ --speed=2.5
+  yt-mpv -a dQw4w9WgXcQ --speed=3.0
+  yt-mpv (reads URL directly from clipboard)
+EOF
+}
+
+TARGET_URL=""
+MPV_ARGS=()
+AUDIO_ONLY=false
+CLEAR_CACHE=false
+
+# Parse arguments
+while [[ $# -gt 0 ]]; do
+    case "$1" in
+        -h|--help)
+            show_help
+            exit 0
+            ;;
+        --clear-cache)
+            CLEAR_CACHE=true
+            shift
+            ;;
+        -a|--audio|--audio-only)
+            AUDIO_ONLY=true
+            shift
+            ;;
+        http://*|https://*|youtu.be/*|*youtube.com/*)
+            if [[ -z "$TARGET_URL" ]]; then
+                TARGET_URL="$1"
+            else
+                MPV_ARGS+=("$1")
+            fi
+            shift
+            ;;
+        *)
+            if [[ -z "$TARGET_URL" && "$1" =~ ^[a-zA-Z0-9_-]{11}$ ]]; then
+                TARGET_URL="https://www.youtube.com/watch?v=$1"
+            else
+                MPV_ARGS+=("$1")
+            fi
+            shift
+            ;;
+    esac
+done
+
+if [[ "$CLEAR_CACHE" == true ]]; then
+    echo "Clearing temporary cache directory: $CACHE_DIR"
+    rm -rf "$CACHE_DIR"
+    echo "Cache cleared."
+    exit 0
+fi
+
+# Fallback to Wayland clipboard if URL not provided on CLI
+if [[ -z "$TARGET_URL" ]]; then
+    if command -v wl-paste >/dev/null 2>&1; then
+        CLIP="$(wl-paste --no-newline 2>/dev/null || true)"
+        if [[ "$CLIP" =~ ^https?:// ]] || [[ "$CLIP" =~ youtu\.?be ]]; then
+            TARGET_URL="$CLIP"
+            echo "[yt-mpv] Using URL from Wayland clipboard: $TARGET_URL"
+        fi
+    fi
+fi
+
+if [[ -z "$TARGET_URL" ]]; then
+    echo "Error: No YouTube URL or video ID specified." >&2
+    echo "Run 'yt-mpv --help' for usage." >&2
+    exit 1
+fi
+
+# Track the output filepath using a temporary receipt file
+TRACK_FILE="$(mktemp "${TMPDIR:-/tmp}/yt-mpv-track.XXXXXX")"
+trap 'rm -f "$TRACK_FILE"' EXIT INT TERM
+
+YTDL_OPTS=(
+    "--no-playlist"
+    "-P" "$CACHE_DIR"
+    "-o" "%(title).200B [%(id)s].%(ext)s"
+    "--print-to-file" "after_move:filepath" "$TRACK_FILE"
+)
+
+if [[ "$AUDIO_ONLY" == true ]]; then
+    YTDL_OPTS+=("-x" "--audio-format" "best")
+fi
+
+echo "[yt-mpv] Fetching media to temporary cache: $CACHE_DIR"
+"$YTDL_BIN" "${YTDL_OPTS[@]}" "$TARGET_URL"
+
+DOWNLOADED_FILE=""
+if [[ -f "$TRACK_FILE" ]]; then
+    DOWNLOADED_FILE="$(tail -n 1 "$TRACK_FILE" 2>/dev/null || true)"
+fi
+
+# Fallback detection if print-to-file was not triggered
+if [[ -z "$DOWNLOADED_FILE" || ! -f "$DOWNLOADED_FILE" ]]; then
+    DOWNLOADED_FILE="$(find "$CACHE_DIR" -maxdepth 1 -type f ! -name "*.part" ! -name "*.ytdl" ! -name ".*" -printf '%T@ %p\n' 2>/dev/null | sort -n | tail -n 1 | cut -d' ' -f2-)"
+fi
+
+if [[ -z "$DOWNLOADED_FILE" || ! -f "$DOWNLOADED_FILE" ]]; then
+    echo "Error: Download completed but cached file could not be located in $CACHE_DIR." >&2
+    exit 1
+fi
+
+# Cleanup tracking file before transferring control to mpv
+rm -f "$TRACK_FILE"
+trap - EXIT INT TERM
+
+echo "[yt-mpv] Download complete. Launching mpv for: $(basename "$DOWNLOADED_FILE")"
+exec "$MPV_BIN" "$DOWNLOADED_FILE" "${MPV_ARGS[@]}"
