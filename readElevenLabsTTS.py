@@ -31,10 +31,13 @@ if __name__ == "__main__":
         with open(temp_file, "wb") as f:
             for chunk in audio:
                 f.write(chunk)
-        os.system(f"mpg123 -q {temp_file}")
+        subprocess.run(["mpg123", "-q", temp_file], check=True)
     except Exception as e:
         notify("Read Human (ElevenLabs)", f"Error: {e}", "critical")
         sys.exit(1)
+    finally:
+        if os.path.exists(temp_file):
+            os.remove(temp_file)
 
 # Popular pre-made voice IDs:
 # JBFqnCBsd6RMkjVDRZzb  George     (male, narrative)
