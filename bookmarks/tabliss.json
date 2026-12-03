@@ -89,6 +89,11 @@
       },
       {
         "icon": "_favicon",
+        "name": "Calendar",
+        "url": "https://calendar.google.com/calendar/u/0/r"
+      },
+      {
+        "icon": "_favicon",
         "name": "Chatgpt",
         "url": "https://Chatgpt.com"
       },
