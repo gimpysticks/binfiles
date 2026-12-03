@@ -83,6 +83,11 @@
         "icon": "_favicon"
       },
       {
+        "icon": "_favicon",
+        "name": "Amazon_POD",
+        "url": "https://www.amazon.com/stores/page/6978EC66-CBEB-4EF6-A593-6E2B01B48EB4?ingress=0&visitId=136318b6-9e03-4824-a16b-2cf3513398ad&ref_=nb_sb_ss_w_finds-program-discovery-keywords_k0_1_8_de"
+      },
+      {
         "url": "https://tv.apple.com/",
         "name": "Apple TV",
         "icon": "_favicon"
