@@ -317,13 +317,5 @@
         key: "r",
         description: Some("Read Human"),
     ): Spawn("/home/sticks/bin/readgTTS"),
-    (
-        modifiers: [
-            Super,
-            Alt,
-        ],
-        key: "w",
-        description: Some("Warp Terminal"),
-    ): Spawn("warp-terminal"),
     (modifiers: [], key: "F12", description: Some("TildaZ_0")): Spawn("/home/sticks/.local/opt/tildaz/tildaz --toggle 0"),
 }
