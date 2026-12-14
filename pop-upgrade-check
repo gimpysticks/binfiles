@@ -1,0 +1,176 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+# Daily Pop!_OS in-place release upgrade checker.
+# Runs pop-upgrade release check (to refresh/self-update pop-upgrade),
+# queries com.system76.PopUpgrade over D-Bus, and delivers the status via:
+#   1. Desktop status file (~/Desktop/POP_UPGRADE_STATUS.txt + POP_UPGRADE_AVAILABLE.txt when live)
+#   2. Wayland/D-Bus desktop notification (notify-send)
+#   3. Discord webhook ($BACKUP_HOOKWEB from ~/.envrc)
+
+STATUS_FILE="${HOME}/Desktop/POP_UPGRADE_STATUS.txt"
+AVAILABLE_FILE="${HOME}/Desktop/POP_UPGRADE_AVAILABLE.txt"
+HOST="$(hostname)"
+TIMESTAMP="$(date '+%Y-%m-%d %H:%M %Z')"
+
+# Load secrets from ~/.envrc if present
+if [ -f "${HOME}/.envrc" ]; then
+    set +u
+    # shellcheck disable=SC1091
+    source "${HOME}/.envrc"
+    set -u
+fi
+
+WEBHOOK_URL="${BACKUP_HOOKWEB:-}"
+
+send_desktop_notification() {
+    local urgency="$1"
+    local expire_ms="$2"
+    local title="$3"
+    local body="$4"
+
+    if command -v notify-send >/dev/null 2>&1; then
+        local args=(--app-name="Pop!_OS Upgrade Checker" --urgency="$urgency")
+        if [ -n "$expire_ms" ]; then
+            args+=(--expire-time="$expire_ms")
+        fi
+        notify-send "${args[@]}" "$title" "$body" || true
+    fi
+}
+
+send_discord_message() {
+    local content="$1"
+    if [ -z "$WEBHOOK_URL" ]; then
+        echo "Warning: BACKUP_HOOKWEB not set; skipping Discord message." >&2
+        return 0
+    fi
+
+    local payload
+    payload="$(jq -nc --arg content "$content" '{content: $content}')"
+    if ! curl -fsS --max-time 15 -X POST \
+        -H "Content-Type: application/json" \
+        -d "$payload" \
+        "$WEBHOOK_URL" >/dev/null; then
+        echo "Warning: failed to send Discord webhook notification." >&2
+    fi
+}
+
+# Trigger pop-upgrade's built-in check first so it refreshes apt metadata
+# and updates the pop-upgrade package itself when System76 enables the upgrade.
+timeout 60 /usr/bin/pop-upgrade release check >/dev/null 2>&1 || true
+
+PKG_VER="$(dpkg-query -W -f='${Version}' pop-upgrade 2>/dev/null || echo 'unknown')"
+
+# Query the PopUpgrade D-Bus daemon for structured release status:
+# {"type":"ssnnb","data":[current, next, build_code, current_build, is_lts]}
+# build_code >= 0 => official upgrade available
+# -4 => blacklisted / not officially enabled yet
+# -3 => connection issue, -2 => server status error, -1 => internal issue
+DBUS_JSON=""
+DBUS_ERR=""
+if ! DBUS_JSON="$(busctl --json=short call com.system76.PopUpgrade \
+    /com/system76/PopUpgrade \
+    com.system76.PopUpgrade \
+    ReleaseCheck b false 2>&1)"; then
+    DBUS_ERR="$DBUS_JSON"
+    DBUS_JSON=""
+fi
+
+mkdir -p "${HOME}/Desktop"
+
+if [ -n "$DBUS_ERR" ] || [ -z "$DBUS_JSON" ]; then
+    TITLE="Pop!_OS Upgrade Check Failed"
+    SUMMARY="Could not query com.system76.PopUpgrade over D-Bus."
+    DETAIL="${DBUS_ERR:-empty D-Bus response}"
+
+    cat > "$STATUS_FILE" <<EOF
+Pop!_OS In-Place Upgrade Check
+==============================
+Checked:      ${TIMESTAMP}
+Host:         ${HOST}
+Status:       ERROR
+pop-upgrade:  ${PKG_VER}
+Details:      ${SUMMARY}
+Error:        ${DETAIL}
+EOF
+
+    send_desktop_notification "low" "" "$TITLE" "${SUMMARY} (${TIMESTAMP})"
+    send_discord_message "⚠️ **Pop!_OS Upgrade Check (${HOST})** — Error checking release status at ${TIMESTAMP}: \`${DETAIL}\`"
+    exit 1
+fi
+
+CURRENT="$(jq -r '.data[0]' <<<"$DBUS_JSON")"
+NEXT="$(jq -r '.data[1]' <<<"$DBUS_JSON")"
+BUILD_CODE="$(jq -r '.data[2]' <<<"$DBUS_JSON")"
+
+if [[ "$BUILD_CODE" =~ ^[0-9]+$ ]]; then
+    TITLE="Pop!_OS ${NEXT} In-Place Upgrade Available!"
+    BODY="Official in-place upgrade from Pop!_OS ${CURRENT} to ${NEXT} is now LIVE (build ${BUILD_CODE}). Open Settings > OS Upgrade or run: pop-upgrade release upgrade"
+
+    cat > "$STATUS_FILE" <<EOF
+Pop!_OS In-Place Upgrade Check
+==============================
+Checked:      ${TIMESTAMP}
+Host:         ${HOST}
+Current OS:   Pop!_OS ${CURRENT}
+Target OS:    Pop!_OS ${NEXT}
+Status:       AVAILABLE (build ${BUILD_CODE})
+pop-upgrade:  ${PKG_VER}
+
+How to upgrade:
+  - GUI:      cosmic-settings os-upgrade
+  - Terminal: pop-upgrade release upgrade
+EOF
+    cp "$STATUS_FILE" "$AVAILABLE_FILE"
+
+    send_desktop_notification "critical" "0" "$TITLE" "$BODY"
+    send_discord_message "🚨 **Pop!_OS ${NEXT} In-Place Upgrade is AVAILABLE on ${HOST}!**
+- Upgrade path: **${CURRENT} → ${NEXT}** (build \`${BUILD_CODE}\`)
+- Checked: ${TIMESTAMP}
+- \`pop-upgrade\`: \`${PKG_VER}\`
+- Run \`cosmic-settings os-upgrade\` or \`pop-upgrade release upgrade\` when ready."
+
+elif [ "$BUILD_CODE" = "-4" ]; then
+    TITLE="Pop!_OS ${NEXT} Upgrade Check"
+    BODY="No official in-place upgrade from ${CURRENT} to ${NEXT} yet (checked ${TIMESTAMP})."
+
+    cat > "$STATUS_FILE" <<EOF
+Pop!_OS In-Place Upgrade Check
+==============================
+Checked:      ${TIMESTAMP}
+Host:         ${HOST}
+Current OS:   Pop!_OS ${CURRENT}
+Target OS:    Pop!_OS ${NEXT}
+Status:       NOT YET AVAILABLE (code -4: still gated by System76)
+pop-upgrade:  ${PKG_VER}
+EOF
+    rm -f "$AVAILABLE_FILE"
+
+    send_desktop_notification "normal" "" "$TITLE" "$BODY"
+    send_discord_message "ℹ️ **Pop!_OS Upgrade Check (${HOST})** — ${CURRENT} → ${NEXT} is **not yet officially enabled** (checked ${TIMESTAMP}, \`pop-upgrade\` \`${PKG_VER}\`)."
+
+else
+    case "$BUILD_CODE" in
+        -3) REASON="connection issue (code -3)" ;;
+        -2) REASON="server returned an error status (code -2)" ;;
+        -1) REASON="internal API issue (code -1)" ;;
+        *)  REASON="unexpected status code (${BUILD_CODE})" ;;
+    esac
+
+    TITLE="Pop!_OS Upgrade Check Warning"
+    BODY="Check for ${CURRENT} → ${NEXT} hit a ${REASON} at ${TIMESTAMP}."
+
+    cat > "$STATUS_FILE" <<EOF
+Pop!_OS In-Place Upgrade Check
+==============================
+Checked:      ${TIMESTAMP}
+Host:         ${HOST}
+Current OS:   Pop!_OS ${CURRENT}
+Target OS:    Pop!_OS ${NEXT}
+Status:       WARNING (${REASON})
+pop-upgrade:  ${PKG_VER}
+EOF
+
+    send_desktop_notification "low" "" "$TITLE" "$BODY"
+    send_discord_message "⚠️ **Pop!_OS Upgrade Check (${HOST})** — ${CURRENT} → ${NEXT} check encountered ${REASON} at ${TIMESTAMP}."
+fi

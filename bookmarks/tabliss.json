@@ -209,6 +209,11 @@
       },
       {
         "icon": "_favicon",
+        "name": "Muse",
+        "url": "https://muse.ai/"
+      },
+      {
+        "icon": "_favicon",
         "name": "Paypal",
         "url": "https://www.paypal.com"
       },
