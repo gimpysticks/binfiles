@@ -5,8 +5,10 @@
 .envrc
 /home/sticks/bin/mkaccts.sh
 
-# Python cache
+# Python cache and virtualenvs
 __pycache__/
+gemini_daemon/venv/
+venv/
 # stray scratch files
 tempfile
 /os
