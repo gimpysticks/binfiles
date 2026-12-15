@@ -1,0 +1,410 @@
+#!/usr/bin/env bash
+# Log into (or unlock) the local Pop!_OS COSMIC Wayland desktop session remotely
+# (e.g., over SSH from a phone) using the USERPASS environment variable.
+set -euo pipefail
+set +x
+
+export PATH="/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin:${PATH:-}"
+
+TARGET_USER="${USER:-$(id -un)}"
+MODE="login"
+
+usage() {
+    cat <<'EOF'
+Usage: cosmic-login [--status | -h | --help]
+
+Remotely log into or unlock the local COSMIC Wayland desktop session using
+the USERPASS environment variable (loading ~/.envrc if unset).
+
+Behavior:
+  - If a COSMIC Wayland session is already active and unlocked: exits cleanly.
+  - If a COSMIC Wayland session is locked: unlocks it via logind.
+  - If sitting at the COSMIC greeter login screen: authenticates via greetd IPC
+    and launches start-cosmic on the local display.
+
+Options:
+  --status     Show current COSMIC desktop session state without logging in.
+  -h, --help   Show this help message.
+EOF
+}
+
+while [[ $# -gt 0 ]]; do
+    case "$1" in
+        --status)
+            MODE="status"
+            shift
+            ;;
+        -h|--help)
+            usage
+            exit 0
+            ;;
+        *)
+            echo "Error: unknown option: $1" >&2
+            usage >&2
+            exit 2
+            ;;
+    esac
+done
+
+# Inspect systemd-logind for an active or online Wayland session belonging to TARGET_USER.
+# Sets: FOUND_SID, FOUND_STATE, FOUND_LOCKED
+find_cosmic_session() {
+    FOUND_SID=""
+    FOUND_STATE=""
+    FOUND_LOCKED=""
+
+    local sid key val s_name s_type s_class s_state s_locked
+    while read -r sid _; do
+        [[ -z "$sid" ]] && continue
+        s_name="" s_type="" s_class="" s_state="" s_locked=""
+        while IFS='=' read -r key val; do
+            case "$key" in
+                Name) s_name="$val" ;;
+                Type) s_type="$val" ;;
+                Class) s_class="$val" ;;
+                State) s_state="$val" ;;
+                LockedHint) s_locked="$val" ;;
+            esac
+        done < <(loginctl show-session "$sid" \
+            -p Name -p Type -p Class -p State -p LockedHint 2>/dev/null || true)
+
+        if [[ "$s_name" == "$TARGET_USER" \
+           && "$s_class" == "user" \
+           && "$s_type" == "wayland" \
+           && ( "$s_state" == "active" || "$s_state" == "online" ) ]]; then
+            FOUND_SID="$sid"
+            FOUND_STATE="$s_state"
+            FOUND_LOCKED="$s_locked"
+            return 0
+        fi
+    done < <(loginctl list-sessions --no-legend 2>/dev/null || true)
+
+    return 1
+}
+
+is_session_locked() {
+    [[ "${FOUND_LOCKED:-}" == "yes" ]] && return 0
+    pgrep -u "$TARGET_USER" -x cosmic-greeter >/dev/null 2>&1 && return 0
+    return 1
+}
+
+if [[ "$MODE" == "status" ]]; then
+    if find_cosmic_session; then
+        if is_session_locked; then
+            echo "COSMIC desktop session ${FOUND_SID} (${TARGET_USER}): ${FOUND_STATE}, locked"
+        else
+            echo "COSMIC desktop session ${FOUND_SID} (${TARGET_USER}): ${FOUND_STATE}, unlocked"
+        fi
+    else
+        if pgrep -x greetd >/dev/null 2>&1; then
+            echo "COSMIC desktop (${TARGET_USER}): not logged in (cosmic-greeter active)"
+        else
+            echo "COSMIC desktop (${TARGET_USER}): not logged in (greetd not running)"
+        fi
+    fi
+    exit 0
+fi
+
+# Fast path: already logged in, active on seat, and unlocked (no password/sudo required).
+if find_cosmic_session && ! is_session_locked && [[ "$FOUND_STATE" == "active" ]]; then
+    echo "COSMIC desktop session ${FOUND_SID} for ${TARGET_USER} is already active and unlocked."
+    exit 0
+fi
+
+# Resolve password from USERPASS (source ~/.envrc for non-interactive SSH shells).
+if [[ -z "${USERPASS:-}" && -r "${HOME}/.envrc" ]]; then
+    # shellcheck source=/dev/null
+    source "${HOME}/.envrc"
+fi
+
+PASS="${USERPASS:-}"
+if [[ -z "$PASS" ]]; then
+    echo "Error: USERPASS environment variable is not set." >&2
+    exit 1
+fi
+
+# Validate sudo access without leaking the password in argv or temp files.
+ensure_sudo() {
+    if sudo -n true 2>/dev/null; then
+        return 0
+    fi
+    if ! printf '%s\n' "$PASS" | sudo -S -p '' -v 2>/dev/null; then
+        echo "Error: sudo authentication failed with USERPASS." >&2
+        exit 1
+    fi
+}
+
+run_root() {
+    if sudo -n true 2>/dev/null; then
+        sudo -n "$@"
+    else
+        printf '%s\n' "$PASS" | sudo -S -p '' "$@"
+    fi
+}
+
+run_root_with_pass_stdin() {
+    if sudo -n true 2>/dev/null; then
+        printf '%s\n' "$PASS" | sudo -n "$@"
+    else
+        { printf '%s\n' "$PASS"; printf '%s\n' "$PASS"; } | sudo -S -p '' "$@"
+    fi
+}
+
+ensure_sudo
+
+# Case 1: Existing COSMIC Wayland session exists (locked or inactive VT).
+if find_cosmic_session; then
+    if is_session_locked; then
+        run_root loginctl unlock-session "$FOUND_SID"
+        if [[ "$FOUND_STATE" != "active" ]]; then
+            run_root loginctl activate "$FOUND_SID"
+        fi
+        for _ in $(seq 1 15); do
+            find_cosmic_session || true
+            if ! is_session_locked; then
+                echo "Unlocked COSMIC desktop session ${FOUND_SID} for ${TARGET_USER}."
+                exit 0
+            fi
+            sleep 0.2
+        done
+        echo "Warning: sent unlock signal to session ${FOUND_SID}, but lock state did not clear within 3s." >&2
+        exit 1
+    fi
+
+    if [[ "$FOUND_STATE" != "active" ]]; then
+        run_root loginctl activate "$FOUND_SID"
+    fi
+    echo "Activated COSMIC desktop session ${FOUND_SID} for ${TARGET_USER}."
+    exit 0
+fi
+
+# Case 2: No active COSMIC Wayland session -> authenticate via greetd IPC.
+read -r -d '' GREETD_LOGIN_PY <<'PYEOF' || true
+import glob
+import json
+import os
+import shutil
+import socket
+import stat
+import struct
+import subprocess
+import sys
+import time
+
+
+def send_msg(sock: socket.socket, payload: dict) -> dict:
+    data = json.dumps(payload).encode("utf-8")
+    sock.sendall(struct.pack("=I", len(data)) + data)
+
+    header = b""
+    while len(header) < 4:
+        chunk = sock.recv(4 - len(header))
+        if not chunk:
+            raise RuntimeError("greetd IPC closed while reading response length")
+        header += chunk
+
+    (length,) = struct.unpack("=I", header)
+    body = b""
+    while len(body) < length:
+        chunk = sock.recv(length - len(body))
+        if not chunk:
+            raise RuntimeError("greetd IPC closed while reading response body")
+        body += chunk
+
+    return json.loads(body.decode("utf-8"))
+
+
+def get_greetd_pids() -> list[str]:
+    pids: list[str] = []
+    res = subprocess.run(
+        ["systemctl", "show", "-p", "MainPID", "--value", "cosmic-greeter.service"],
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    main_pid = res.stdout.strip()
+    if main_pid.isdigit() and int(main_pid) > 0:
+        pids.append(main_pid)
+
+    res2 = subprocess.run(
+        ["pgrep", "-x", "greetd"],
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    for line in res2.stdout.splitlines():
+        p = line.strip()
+        if p.isdigit() and p not in pids:
+            pids.append(p)
+    return pids
+
+
+def find_greetd_socket() -> str | None:
+    override = os.environ.get("COSMIC_LOGIN_GREETD_SOCK")
+    if override:
+        try:
+            if stat.S_ISSOCK(os.stat(override).st_mode):
+                return override
+        except OSError:
+            return None
+
+    for pid in get_greetd_pids():
+        candidate = f"/run/greetd-{pid}.sock"
+        try:
+            if stat.S_ISSOCK(os.stat(candidate).st_mode):
+                return candidate
+        except OSError:
+            continue
+
+    for candidate in sorted(glob.glob("/run/greetd-*.sock")):
+        try:
+            if stat.S_ISSOCK(os.stat(candidate).st_mode):
+                return candidate
+        except OSError:
+            continue
+    return None
+
+
+def main() -> int:
+    if len(sys.argv) != 2:
+        print("Usage: greetd_login <username>", file=sys.stderr)
+        return 2
+
+    target_user = sys.argv[1]
+    password = sys.stdin.readline()
+    if password.endswith("\n"):
+        password = password[:-1]
+    if password.endswith("\r"):
+        password = password[:-1]
+    if not password:
+        print("Error: empty password received on stdin.", file=sys.stderr)
+        return 1
+
+    sock_path = find_greetd_socket()
+    if not sock_path:
+        subprocess.run(
+            ["systemctl", "start", "cosmic-greeter.service"],
+            check=False,
+            stdout=subprocess.DEVNULL,
+            stderr=subprocess.DEVNULL,
+        )
+        deadline = time.monotonic() + 8.0
+        while time.monotonic() < deadline:
+            sock_path = find_greetd_socket()
+            if sock_path:
+                break
+            time.sleep(0.25)
+
+    if not sock_path:
+        print(
+            "Error: could not find an active greetd IPC socket (/run/greetd-*.sock).",
+            file=sys.stderr,
+        )
+        return 1
+
+    sock = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+    sock.settimeout(15.0)
+    try:
+        sock.connect(sock_path)
+
+        # Clear any pending session cosmic-greeter may have initiated.
+        send_msg(sock, {"type": "cancel_session"})
+
+        resp = send_msg(sock, {"type": "create_session", "username": target_user})
+        password_sent = False
+
+        for _ in range(10):
+            rtype = resp.get("type")
+            if rtype == "success":
+                break
+            if rtype == "auth_message":
+                mtype = resp.get("auth_message_type")
+                mtext = resp.get("auth_message", "")
+                if mtype in ("secret", "visible"):
+                    if password_sent:
+                        try:
+                            send_msg(sock, {"type": "cancel_session"})
+                        except Exception:
+                            pass
+                        print(
+                            f"Error: authentication failed (unexpected secondary prompt: {mtext!r}).",
+                            file=sys.stderr,
+                        )
+                        return 1
+                    resp = send_msg(
+                        sock,
+                        {"type": "post_auth_message_response", "response": password},
+                    )
+                    password_sent = True
+                else:
+                    if mtext:
+                        print(f"PAM {mtype}: {mtext}", file=sys.stderr)
+                    resp = send_msg(sock, {"type": "post_auth_message_response"})
+            elif rtype == "error":
+                try:
+                    send_msg(sock, {"type": "cancel_session"})
+                except Exception:
+                    pass
+                print(
+                    f"Error: greetd authentication failed ({resp.get('error_type')}): {resp.get('description')}",
+                    file=sys.stderr,
+                )
+                return 1
+            else:
+                raise RuntimeError(f"Unexpected greetd response: {resp!r}")
+        else:
+            print("Error: exceeded maximum PAM auth steps.", file=sys.stderr)
+            return 1
+
+        start_cmd = shutil.which("start-cosmic") or "/usr/bin/start-cosmic"
+        resp = send_msg(
+            sock,
+            {
+                "type": "start_session",
+                "cmd": [start_cmd],
+                "env": [
+                    "XDG_SESSION_TYPE=wayland",
+                    "XDG_CURRENT_DESKTOP=COSMIC",
+                    "XDG_SESSION_DESKTOP=COSMIC",
+                ],
+            },
+        )
+        if resp.get("type") != "success":
+            print(
+                f"Error: greetd start_session failed ({resp.get('error_type')}): {resp.get('description')}",
+                file=sys.stderr,
+            )
+            return 1
+    finally:
+        sock.close()
+
+    # Exit the greeter UI cleanly so greetd immediately starts the scheduled COSMIC session
+    # instead of waiting for greetd's 5-second timeout.
+    subprocess.run(
+        ["pkill", "-u", "cosmic-greeter", "-TERM", "-x", "cosmic-greeter"],
+        check=False,
+    )
+    return 0
+
+
+if __name__ == "__main__":
+    try:
+        sys.exit(main())
+    except Exception as exc:
+        print(f"Error: {exc}", file=sys.stderr)
+        sys.exit(1)
+PYEOF
+
+run_root_with_pass_stdin python3 -c "$GREETD_LOGIN_PY" "$TARGET_USER"
+
+# Wait up to 10 seconds for the new COSMIC Wayland session to register with logind.
+for _ in $(seq 1 20); do
+    if find_cosmic_session; then
+        echo "Logged into COSMIC desktop (session ${FOUND_SID}) for ${TARGET_USER}."
+        exit 0
+    fi
+    sleep 0.5
+done
+
+echo "COSMIC login was scheduled with greetd, but no active Wayland session was detected within 10s. Check: journalctl -u cosmic-greeter" >&2
+exit 1
