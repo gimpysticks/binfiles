@@ -1,0 +1,164 @@
+#!/usr/bin/env python3
+"""Patch WisprFlow.AppImage to fix the opaque black Notetaker tutorial screen on COSMIC Wayland.
+
+Root causes in Wispr Flow Linux (XWayland) FeatureTour:
+1. The fullscreen Tour DIM window is created with transparent:false + backgroundColor:"#000000"
+   and relies on X11 _NET_WM_WINDOW_OPACITY (0.45) + XShape cutouts, which COSMIC Wayland ignores,
+   turning the entire screen solid black and blocking all clicks.
+2. The Feature Tour overlay uses type:"toolbar" on Linux instead of "utility" (l._()).
+3. Closing the Feature Tour overlay via WM close never triggers tour teardown (be()), leaving
+   the unclosable, unfocusable DIM window orphaned over the desktop.
+
+This script patches resources/app.asar in-place with exact byte-length replacements (preserving
+all ASAR offsets/headers), repacks the AppImage with its original runtime header, and keeps a
+backup of the unpatched AppImage at WisprFlow.AppImage.orig.
+"""
+
+import json
+import os
+import shutil
+import stat
+import struct
+import subprocess
+import sys
+import tempfile
+from pathlib import Path
+
+APPIMAGE = Path("/home/sticks/.local/share/wispr-flow/WisprFlow.AppImage")
+BACKUP = Path("/home/sticks/.local/share/wispr-flow/WisprFlow.AppImage.orig")
+
+PATCHES = [
+    (
+        "Use Linux utility window type for FeatureTour overlay",
+        b'roundedCorners:!1,type:h.tD?"panel":"toolbar",title:m.eI',
+        b'roundedCorners:!1,type:(0,l._)()             ,title:m.eI',
+    ),
+    (
+        "Teardown FeatureTour cleanly when overlay receives WM close",
+        b'o.on("close",()=>s().warn("Feature tour window will close"))',
+        b'o.on("close",()=>{s().warn("Tour win close");x===o&&be()})  ',
+    ),
+    (
+        "Skip opaque black Tour DIM window on Linux",
+        b'D&&!D.isDestroyed()||(s().info("[FeatureTour] Creating tour DIM window"),D=(()=>{',
+        b'h.ig||D&&!D.isDestroyed()||(s().info("[FeatureTour] Tour DIM win      "),D=(()=>{',
+    ),
+]
+
+
+def get_appimage_offset(appimage: Path) -> int:
+    out = subprocess.check_output([str(appimage), "--appimage-offset"], text=True).strip()
+    return int(out)
+
+
+def patch_asar_in_place(asar_path: Path) -> None:
+    raw = bytearray(asar_path.read_bytes())
+    header_size = struct.unpack("<I", raw[12:16])[0]
+    header = json.loads(raw[16 : 16 + header_size].decode("utf-8"))
+    base_offset = 8 + struct.unpack("<I", raw[4:8])[0]
+
+    entry = header["files"][".webpack"]["files"]["main"]["files"]["index.js"]
+    file_off = base_offset + int(entry["offset"])
+    file_len = int(entry["size"])
+    main_js = bytearray(raw[file_off : file_off + file_len])
+
+    already_patched = 0
+    applied = 0
+    for desc, old, new in PATCHES:
+        assert len(old) == len(new), f"Length mismatch for {desc}: {len(old)} != {len(new)}"
+        count_old = main_js.count(old)
+        count_new = main_js.count(new)
+        if count_old == 1:
+            idx = main_js.index(old)
+            main_js[idx : idx + len(old)] = new
+            applied += 1
+            print(f"[PATCHED] {desc}")
+        elif count_old == 0 and count_new == 1:
+            already_patched += 1
+            print(f"[ALREADY] {desc}")
+        else:
+            raise RuntimeError(
+                f"Pattern match failed for '{desc}': old={count_old}, new={count_new}"
+            )
+
+    if applied == 0 and already_patched == len(PATCHES):
+        print("AppImage is already patched.")
+        sys.exit(0)
+
+    # Syntax-check patched main/index.js with node --check before writing
+    with tempfile.NamedTemporaryFile(suffix=".js", delete=False) as tf:
+        tf.write(main_js)
+        tmp_js = Path(tf.name)
+    try:
+        subprocess.run(["node", "--check", str(tmp_js)], check=True)
+        print("[OK] Patched main/index.js passed `node --check`")
+    finally:
+        tmp_js.unlink(missing_ok=True)
+
+    raw[file_off : file_off + file_len] = main_js
+    asar_path.write_bytes(raw)
+
+
+def main() -> None:
+    if not APPIMAGE.exists():
+        raise SystemExit(f"AppImage not found: {APPIMAGE}")
+
+    offset = get_appimage_offset(APPIMAGE)
+    print(f"AppImage squashfs offset: {offset}")
+
+    with tempfile.TemporaryDirectory(prefix="wispr-patch-") as tmpdir:
+        tmp = Path(tmpdir)
+        squash_dir = tmp / "squashfs-root"
+        new_sqfs = tmp / "new.sqfs"
+        new_appimage = tmp / "WisprFlow.AppImage.new"
+
+        print("Extracting AppImage squashfs...")
+        subprocess.run(
+            ["unsquashfs", "-no-progress", "-o", str(offset), "-d", str(squash_dir), str(APPIMAGE)],
+            check=True,
+        )
+
+        asar_path = squash_dir / "resources" / "app.asar"
+        patch_asar_in_place(asar_path)
+
+        print("Repacking squashfs (zstd)...")
+        subprocess.run(
+            [
+                "mksquashfs",
+                str(squash_dir),
+                str(new_sqfs),
+                "-comp",
+                "zstd",
+                "-b",
+                "131072",
+                "-noappend",
+                "-no-progress",
+                "-root-owned",
+            ],
+            check=True,
+        )
+
+        print("Assembling patched AppImage...")
+        with open(APPIMAGE, "rb") as orig_f, open(new_sqfs, "rb") as sqfs_f, open(new_appimage, "wb") as out_f:
+            out_f.write(orig_f.read(offset))
+            shutil.copyfileobj(sqfs_f, out_f, length=1024 * 1024)
+
+        os.chmod(new_appimage, 0o755)
+
+        # Verify patched AppImage offset matches runtime
+        new_off = get_appimage_offset(new_appimage)
+        assert new_off == offset, f"Unexpected new offset: {new_off} != {offset}"
+
+        if not BACKUP.exists():
+            print(f"Saving backup to {BACKUP}...")
+            shutil.copy2(APPIMAGE, BACKUP)
+
+        tmp_target = APPIMAGE.with_suffix(".AppImage.tmp")
+        shutil.copy2(new_appimage, tmp_target)
+        os.chmod(tmp_target, 0o755)
+        os.replace(tmp_target, APPIMAGE)
+        print(f"[DONE] Patched AppImage installed at {APPIMAGE}")
+
+
+if __name__ == "__main__":
+    main()

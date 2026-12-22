@@ -125,7 +125,13 @@ def update_markdown_reference(matches):
         ("F12", "TildaZ_0"): "Replaces Guake; toggles TildaZ drop-down terminal",
         ("Super + Ctrl + g", "agy"): "Launch Antigravity CLI in cosmic-term",
         ("Super + Shift + m", "Monitor Off"): "Turn off monitor power (DPMS sleep) via wlopm",
-        ("Ctrl + space", "Handy Speech to Text"): "Toggle Handy speech-to-text transcription (USR2 signal via wrapper)",
+        ("Ctrl + space", "Wispr Flow Dictation"): "Toggle Wispr Flow speech-to-text dictation (replaces Handy)",
+        ("Ctrl + Shift + space", "Wispr Flow Hands-Free"): "Toggle Wispr Flow hands-free dictation mode",
+        ("Super + Ctrl + space", "Wispr Flow Command Mode"): "Wispr Flow command mode",
+        ("Alt + Shift + z", "Wispr Flow Paste Last Transcript"): "Paste last Wispr Flow transcript",
+        ("Alt + Shift + x", "Wispr Flow Copy Last Transcript"): "Copy last Wispr Flow transcript",
+        ("Super + Alt + m", "Wispr Flow Open Meeting Recorder"): "Open Wispr Flow meeting recorder",
+        ("Super + Alt + j", "Midjourney"): "Moved from Super + Alt + m to keep Wispr Flow default bindings",
         ("Super + l", "Lock Screen"): "Manual session lock",
         ("Super + Escape", "Lock Screen"): "Manual session lock",
     }
@@ -181,7 +187,8 @@ Guake has been fully uninstalled and replaced by TildaZ as the drop-down termina
 | Former Binding | App | Installed evidence |
 | :--- | :--- | :--- |
 | `F12` | Guake | was `install ok installed` via dpkg and running; package fully uninstalled 2026-09-27, replaced by TildaZ |
-| `Ctrl + Alt + d` | Digikam | installed via flatpak (`org.kde.digikam` 9.1.0); removed per explicit user request |"""
+| `Ctrl + Alt + d` | Digikam | installed via flatpak (`org.kde.digikam` 9.1.0); removed per explicit user request |
+| `Super + F8` | Handy | AppImage & wrappers removed 2026-12-16, replaced by Wispr Flow |"""
 
     incident_section = """## Incident Notes (2026-09-27)
 
@@ -241,7 +248,7 @@ Symlink: [`keybindings.ron`](keybindings.ron)
 - **Active in Pop!_OS COSMIC**: {len(entries)}
 - **Global Wayland Input Daemons (`evdev`)**: 2 (`discord-ptt` Push-to-Talk & Mode Toggle)
 - **Removed - app not installed**: 6
-- **Removed - explicitly requested**: 2 (Guake, Digikam)
+- **Removed - explicitly requested**: 3 (Guake, Digikam, Handy)
 - **Preserved COSMIC Defaults**: 1 (`Super + t` -> `cosmic-term` in `system_actions`)
 
 ---

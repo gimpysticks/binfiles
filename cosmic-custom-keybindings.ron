@@ -40,11 +40,43 @@
     ): Spawn("xdg-open https://music.youtube.com/"),
     (
         modifiers: [
-            Super,
+            Ctrl,
         ],
-        key: "F8",
-        description: Some("Handy Speech to Text"),
-    ): Spawn("/home/sticks/.local/bin/handy --toggle-transcription"),
+        key: "space",
+        description: Some("Wispr Flow Dictation"),
+    ): Spawn("gdbus call --session --timeout 2 --dest ai.wispr.Flow --object-path /ai/wispr/Flow --method ai.wispr.Flow.Dictation.Toggle"),
+    (
+        modifiers: [
+            Ctrl,
+            Shift,
+        ],
+        key: "space",
+        description: Some("Wispr Flow Hands-Free"),
+    ): Spawn("gdbus call --session --timeout 2 --dest ai.wispr.Flow --object-path /ai/wispr/Flow --method ai.wispr.Flow.Dictation.ToggleHandsFree"),
+    (
+        modifiers: [
+            Super,
+            Ctrl,
+        ],
+        key: "space",
+        description: Some("Wispr Flow Command Mode"),
+    ): Spawn("gdbus call --session --timeout 2 --dest ai.wispr.Flow --object-path /ai/wispr/Flow --method ai.wispr.Flow.Dictation.Hold 162+91+32"),
+    (
+        modifiers: [
+            Alt,
+            Shift,
+        ],
+        key: "z",
+        description: Some("Wispr Flow Paste Last Transcript"),
+    ): Spawn("gdbus call --session --timeout 2 --dest ai.wispr.Flow --object-path /ai/wispr/Flow --method ai.wispr.Flow.Dictation.Press 160+164+90"),
+    (
+        modifiers: [
+            Alt,
+            Shift,
+        ],
+        key: "x",
+        description: Some("Wispr Flow Copy Last Transcript"),
+    ): Spawn("gdbus call --session --timeout 2 --dest ai.wispr.Flow --object-path /ai/wispr/Flow --method ai.wispr.Flow.Dictation.Press 160+164+88"),
     (
         modifiers: [
             Super,
@@ -80,6 +112,14 @@
     (
         modifiers: [
             Super,
+            Alt,
+        ],
+        key: "w",
+        description: Some("War Thunder"),
+    ): Spawn("steam steam://rungameid/236390"),
+    (
+        modifiers: [
+            Super,
         ],
         key: "F2",
         description: Some("VimWiki"),
@@ -106,7 +146,7 @@
         ],
         key: "F3",
         description: Some("Gimp"),
-    ): Spawn("/bin/gimp"),
+    ): Spawn("flatpak run org.gimp.GIMP"),
     (
         modifiers: [
             Alt,
@@ -291,9 +331,17 @@
             Super,
             Alt,
         ],
-        key: "m",
+        key: "j",
         description: Some("Midjourney"),
     ): Spawn("xdg-open https://www.midjourney.com"),
+    (
+        modifiers: [
+            Super,
+            Alt,
+        ],
+        key: "m",
+        description: Some("Wispr Flow Open Meeting Recorder"),
+    ): Spawn("gdbus call --session --timeout 2 --dest ai.wispr.Flow --object-path /ai/wispr/Flow --method ai.wispr.Flow.Dictation.Press 164+91+77"),
     (
         modifiers: [
             Super,

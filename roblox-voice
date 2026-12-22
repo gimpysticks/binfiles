@@ -1,0 +1,174 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+# roblox-voice — Wayland/PipeWire voice-to-prompt launcher for Roblox game dev
+# Records a voice prompt with pw-record, transcribes via OpenAI Whisper API
+# (with offline local whisper fallback), copies to wl-copy, and sends it to
+# Antigravity CLI (agy) or Codex CLI (which have the robloxstudio MCP enabled).
+
+MODE="agy"
+USE_LOCAL=0
+CONTINUE_SESSION=0
+WHISPER_MODEL="base.en"
+
+usage() {
+    cat <<'EOF'
+Usage: roblox-voice [options]
+
+Record a voice prompt via PipeWire and send it to your Roblox-connected AI agent.
+
+Options:
+  --agy          Send prompt to Antigravity CLI interactively (default)
+  -c, --continue Continue the most recent Antigravity conversation
+  --codex        Send prompt to Codex CLI instead of Antigravity CLI
+  --copy         Transcribe and copy to Wayland clipboard only (do not launch agent)
+  --local        Use offline local whisper instead of OpenAI Whisper API
+  --model NAME   Local whisper model name (default: base.en)
+  -h, --help     Show this help message
+EOF
+}
+
+while [[ $# -gt 0 ]]; do
+    case "$1" in
+        --agy)
+            MODE="agy"
+            shift
+            ;;
+        -c|--continue)
+            CONTINUE_SESSION=1
+            shift
+            ;;
+        --codex)
+            MODE="codex"
+            shift
+            ;;
+        --copy)
+            MODE="copy"
+            shift
+            ;;
+        --local)
+            USE_LOCAL=1
+            shift
+            ;;
+        --model)
+            WHISPER_MODEL="${2:-base.en}"
+            shift 2
+            ;;
+        -h|--help)
+            usage
+            exit 0
+            ;;
+        *)
+            echo "Unknown option: $1" >&2
+            usage >&2
+            exit 1
+            ;;
+    esac
+done
+
+if ! command -v pw-record >/dev/null 2>&1; then
+    echo "Error: pw-record (PipeWire) not found." >&2
+    exit 1
+fi
+
+# Load API keys silently if ~/.envrc exists
+if [[ -f "$HOME/.envrc" ]]; then
+    # shellcheck disable=SC1090
+    source "$HOME/.envrc" >/dev/null 2>&1 || true
+fi
+
+TMP_DIR="$(mktemp -d /tmp/roblox-voice.XXXXXX)"
+AUDIO_FILE="$TMP_DIR/prompt.wav"
+cleanup() {
+    rm -rf "$TMP_DIR"
+}
+trap cleanup EXIT
+
+echo "Recording voice prompt from default PipeWire mic..."
+echo "Speak your Roblox game instruction, then press ENTER to stop."
+
+pw-record --format=s16 --rate=16000 --channels=1 "$AUDIO_FILE" >/dev/null 2>&1 &
+REC_PID=$!
+
+# Wait for user to press Enter
+IFS= read -r _ || true
+kill -INT "$REC_PID" 2>/dev/null || true
+wait "$REC_PID" 2>/dev/null || true
+
+if [[ ! -s "$AUDIO_FILE" ]]; then
+    echo "Error: No audio was recorded. Check your default microphone in PipeWire." >&2
+    exit 1
+fi
+
+ROBLOX_HINT="Roblox Studio, Luau, Rojo, Wally, ReplicatedStorage, ServerScriptService, StarterPlayerScripts, StarterGui, Workspace, RemoteEvent, DataStore, obby, tycoon, simulator, playtest."
+TRANSCRIPT=""
+
+transcribe_openai() {
+    local response
+    response="$(curl -sSf https://api.openai.com/v1/audio/transcriptions \
+        -H "Authorization: Bearer ${OPENAI_API_KEY}" \
+        -F "file=@${AUDIO_FILE}" \
+        -F "model=whisper-1" \
+        -F "language=en" \
+        -F "response_format=text" \
+        -F "prompt=${ROBLOX_HINT}")"
+    printf '%s' "$response"
+}
+
+transcribe_local() {
+    if ! command -v whisper >/dev/null 2>&1; then
+        echo "Error: local whisper command not found." >&2
+        return 1
+    fi
+    whisper "$AUDIO_FILE" \
+        --model "$WHISPER_MODEL" \
+        --language en \
+        --output_format txt \
+        --output_dir "$TMP_DIR" \
+        --initial_prompt "$ROBLOX_HINT" >/dev/null 2>&1
+    cat "$TMP_DIR/prompt.txt"
+}
+
+echo "Transcribing..."
+if [[ "$USE_LOCAL" -eq 0 && -n "${OPENAI_API_KEY:-}" ]]; then
+    TRANSCRIPT="$(transcribe_openai || true)"
+fi
+
+if [[ -z "$TRANSCRIPT" ]]; then
+    if [[ "$USE_LOCAL" -eq 0 ]]; then
+        echo "Falling back to offline local whisper ($WHISPER_MODEL)..."
+    fi
+    TRANSCRIPT="$(transcribe_local)"
+fi
+
+# Trim leading/trailing whitespace
+TRANSCRIPT="$(printf '%s' "$TRANSCRIPT" | sed -e 's/^[[:space:]]*//' -e 's/[[:space:]]*$//')"
+
+if [[ -z "$TRANSCRIPT" ]]; then
+    echo "Error: Transcription was empty." >&2
+    exit 1
+fi
+
+printf '\nTranscribed prompt:\n  %s\n\n' "$TRANSCRIPT"
+
+# Copy to Wayland clipboard if available
+if [[ -n "${WAYLAND_DISPLAY:-}" ]] && command -v wl-copy >/dev/null 2>&1; then
+    printf '%s' "$TRANSCRIPT" | wl-copy
+    echo "(Copied to Wayland clipboard)"
+fi
+
+case "$MODE" in
+    copy)
+        exit 0
+        ;;
+    codex)
+        exec codex "$TRANSCRIPT"
+        ;;
+    agy)
+        if [[ "$CONTINUE_SESSION" -eq 1 ]]; then
+            exec agy -c -i "$TRANSCRIPT"
+        else
+            exec agy -i "$TRANSCRIPT"
+        fi
+        ;;
+esac

@@ -1,6 +1,6 @@
 # Pop!_OS Custom Keybindings Reference
 
-Last synced: `2026-12-13 09:38`
+Last synced: `2026-12-18 15:43`
 Live COSMIC Path: `~/.config/cosmic/com.system76.CosmicSettings.Shortcuts/v1/custom`  
 Repository Copy: [`cosmic-custom-keybindings.ron`](cosmic-custom-keybindings.ron)  
 System Actions Copy: [`cosmic-system-actions.ron`](cosmic-system-actions.ron)  
@@ -10,10 +10,10 @@ Symlink: [`keybindings.ron`](keybindings.ron)
 
 ## Overview
 
-- **Active in Pop!_OS COSMIC**: 42
+- **Active in Pop!_OS COSMIC**: 48
 - **Global Wayland Input Daemons (`evdev`)**: 2 (`discord-ptt` Push-to-Talk & Mode Toggle)
 - **Removed - app not installed**: 6
-- **Removed - explicitly requested**: 2 (Guake, Digikam)
+- **Removed - explicitly requested**: 3 (Guake, Digikam, Handy)
 - **Preserved COSMIC Defaults**: 1 (`Super + t` -> `cosmic-term` in `system_actions`)
 
 ---
@@ -37,9 +37,8 @@ Guake has been fully uninstalled and replaced by TildaZ as the drop-down termina
 | `Super + Escape` | Lock Screen | `loginctl lock-session` | Manual session lock |
 | `Super + F10` | Youtube Music | `xdg-open https://music.youtube.com/` |  |
 | `Super + F2` | VimWiki | `gnome-terminal -- zsh -l -c "nvim"` | routed through `~/.local/bin/gnome-terminal` shim to `cosmic-term` |
-| `Super + F3` | Gimp | `/bin/gimp` |  |
+| `Super + F3` | Gimp | `flatpak run org.gimp.GIMP` |  |
 | `Super + F4` | Inkscape | `/bin/inkscape` |  |
-| `Super + F8` | Handy Speech to Text | `/home/sticks/.local/bin/handy --toggle-transcription` |  |
 | `Super + l` | Lock Screen | `loginctl lock-session` | Manual session lock |
 | `Super + Ctrl + a` | AI Urls | `/home/sticks/bin/aiurls` |  |
 | `Super + Ctrl + b` | Bpytop | `gnome-terminal -- bash -c "bpytop"` |  |
@@ -50,6 +49,7 @@ Guake has been fully uninstalled and replaced by TildaZ as the drop-down termina
 | `Super + Ctrl + o` | ChatGPT | `chatgpt` |  |
 | `Super + Ctrl + r` | Read Human | `/home/sticks/bin/readgTTS` |  |
 | `Super + Ctrl + s` | Steam | `steam` | updated from flatpak to native `steam` install |
+| `Super + Ctrl + space` | Wispr Flow Command Mode | `gdbus call --session --timeout 2 --dest ai.wispr.Flow --object-path /ai/wispr/Flow --method ai.wispr.Flow.Dictation.Hold 162+91+32` | Wispr Flow command mode |
 | `Super + Ctrl + w` | War Thunder | `steam steam://rungameid/236390` | updated from flatpak to native `steam` install |
 | `Super + Alt + b` | Change Browser | `/home/sticks/bin/chgbrowser` |  |
 | `Super + Alt + d` | Discord Web | `xdg-open https://discord.com/channels/411154143567282177/1182420235672887397` |  |
@@ -57,23 +57,29 @@ Guake has been fully uninstalled and replaced by TildaZ as the drop-down termina
 | `Super + Alt + f` | Facebook | `xdg-open https://www.facebook.com/gimpysticks` |  |
 | `Super + Alt + g` | Gemini | `xdg-open https://gemini.google.com/app` |  |
 | `Super + Alt + i` | Instagram | `xdg-open https://www.instagram.com` |  |
+| `Super + Alt + j` | Midjourney | `xdg-open https://www.midjourney.com` | Moved from Super + Alt + m to keep Wispr Flow default bindings |
 | `Super + Alt + k` | Grok | `xdg-open https://www.grok.com` |  |
 | `Super + Alt + l` | Linktree to Clipboard | `/home/sticks/bin/cplinktree` |  |
-| `Super + Alt + m` | Midjourney | `xdg-open https://www.midjourney.com` |  |
+| `Super + Alt + m` | Wispr Flow Open Meeting Recorder | `gdbus call --session --timeout 2 --dest ai.wispr.Flow --object-path /ai/wispr/Flow --method ai.wispr.Flow.Dictation.Press 164+91+77` | Open Wispr Flow meeting recorder |
 | `Super + Alt + o` | OBS-Studio | `flatpak run com.obsproject.Studio` |  |
 | `Super + Alt + r` | Redbubble | `xdg-open https://www.redbubble.com/portfolio/manage_works?ref=account-nav-dropdown` |  |
 | `Super + Alt + t` | TikTok | `xdg-open https://www.tiktok.com` |  |
+| `Super + Alt + w` | War Thunder | `steam steam://rungameid/236390` |  |
 | `Super + Alt + x` | X.com | `xdg-open https://x.com/home` |  |
 | `Super + Shift + m` | Monitor Off | `/home/sticks/bin/monitor-off` | Turn off monitor power (DPMS sleep) via wlopm |
 | `Super + Shift + s` | Shotcut | `flatpak run org.shotcut.Shotcut` |  |
 | `Super + Shift + t` | Twitch | `xdg-open https://www.twitch.tv` |  |
+| `Ctrl + space` | Wispr Flow Dictation | `gdbus call --session --timeout 2 --dest ai.wispr.Flow --object-path /ai/wispr/Flow --method ai.wispr.Flow.Dictation.Toggle` | Toggle Wispr Flow speech-to-text dictation (replaces Handy) |
 | `Ctrl + Alt + BackSpace` | Restart X | `/home/sticks/bin/restartx` |  |
 | `Ctrl + Alt + Left` | Variety Previous | `/usr/bin/variety --previous` |  |
 | `Ctrl + Alt + Right` | Variety Next | `variety --next` |  |
+| `Ctrl + Shift + space` | Wispr Flow Hands-Free | `gdbus call --session --timeout 2 --dest ai.wispr.Flow --object-path /ai/wispr/Flow --method ai.wispr.Flow.Dictation.ToggleHandsFree` | Toggle Wispr Flow hands-free dictation mode |
 | `Alt + Left` | variety Previous | `/usr/bin/variety --previous` |  |
 | `Alt + Right` | Variety Next | `/usr/bin/variety --next` |  |
 | `Alt + Shift + s` | Standard Notes | `xdg-open https://app.standardnotes.com/` |  |
 | `Alt + Shift + w` | Work URLS | `bash -c /home/sticks/bin/workurls` |  |
+| `Alt + Shift + x` | Wispr Flow Copy Last Transcript | `gdbus call --session --timeout 2 --dest ai.wispr.Flow --object-path /ai/wispr/Flow --method ai.wispr.Flow.Dictation.Press 160+164+88` | Copy last Wispr Flow transcript |
+| `Alt + Shift + z` | Wispr Flow Paste Last Transcript | `gdbus call --session --timeout 2 --dest ai.wispr.Flow --object-path /ai/wispr/Flow --method ai.wispr.Flow.Dictation.Press 160+164+90` | Paste last Wispr Flow transcript |
 
 ---
 
@@ -105,6 +111,7 @@ In addition to COSMIC's `custom` shortcuts, global hardware-level hotkeys are ha
 | :--- | :--- | :--- |
 | `F12` | Guake | was `install ok installed` via dpkg and running; package fully uninstalled 2026-09-27, replaced by TildaZ |
 | `Ctrl + Alt + d` | Digikam | installed via flatpak (`org.kde.digikam` 9.1.0); removed per explicit user request |
+| `Super + F8` | Handy | AppImage & wrappers removed 2026-12-16, replaced by Wispr Flow |
 
 ---
 

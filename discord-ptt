@@ -80,8 +80,8 @@ def is_discord_or_browser_stream(stream: dict) -> bool:
     binary = (props.get("application.process.binary") or "").strip().lower()
     app_id = (props.get("pipewire.access.portal.app_id") or "").strip().lower()
 
-    # Never touch Handy speech-to-text streams
-    if "handy" in app_name or "handy" in binary or "handy" in node_name:
+    # Never touch Wispr Flow speech-to-text streams
+    if "wispr" in app_name or "wispr" in binary or "wispr" in node_name or "wispr" in app_id:
         return False
 
     if (
